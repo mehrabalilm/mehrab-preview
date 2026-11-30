@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-<meta name="robots" content="noindex,nofollow">
 <meta name="google-site-verification" content="vr7C7J_xsxxHgoSJ77iVkOP7EVfUt2BAFSTQq_Eq7To">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -373,8 +372,8 @@ body .mp-foot{padding-top:2px;font-size:14px}
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="محراب العلم">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" type="image/png" href="https://mehrabalilm.github.io/icons/icon-192-v3.png">
-<link rel="apple-touch-icon" href="https://mehrabalilm.github.io/icons/apple-touch-icon-v3.png">
+<link rel="icon" type="image/png" href="icons/icon-192-v3.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon-v3.png">
 </head>
 <body>
 
@@ -457,9 +456,11 @@ const RECITERS = [
   {id:'ar.husary', name:'الحصري'},
   {id:'ar.alafasy', name:'العفاسي'},
   {id:'ar.mahermuaiqly', name:'المعيقلي'},
+  {id:'ea.basit', name:'عبد الباسط', ea:'Abdul_Basit_Murattal_64kbps'},
+  {id:'ea.banna', name:'علي البنا', ea:'mahmoud_ali_al_banna_32kbps'},
 ];
 let reciter = 'ar.minshawi';
-const ayahURL = (s,a) => `https://cdn.islamic.network/quran/audio/128/${reciter}/${globalAyah(s,a)}.mp3`;
+const ayahURL = (s,a) => { const r=RECITERS.find(x=>x.id===reciter); if(r&&r.ea) return `https://everyayah.com/data/${r.ea}/${String(s).padStart(3,'0')}${String(a).padStart(3,'0')}.mp3`; return `https://cdn.islamic.network/quran/audio/128/${reciter}/${globalAyah(s,a)}.mp3`; };
 const ARCHIVE = 'https://archive.org/download';
 const arcURL = (item,file) => `${ARCHIVE}/${item}/${encodeURIComponent(file)}`;
 const TUHFA_FULL = arcURL('20230827_20230827_1808','1  متن تحفة الأطفال بصوت الشيخ سعد الغامدي.mp3');
@@ -531,7 +532,7 @@ function vHome(){
     <div class="card" onclick="location.hash='#/mushaf'">
       <div class="big-ico">ﷲ</div>
       <h3>المصحف الشريف</h3>
-      <p>القرآن الكريم كاملاً بالنص العثماني الموثق، مع بحث فوري في الآيات وتلاوة بأربعة قرّاء</p>
+      <p>القرآن الكريم كاملاً بالنص العثماني الموثق، مع بحث فوري في الآيات وتلاوة بستة قرّاء</p>
       <span class="stat">١١٤ سورة · ٦٢٣٦ آية</span>
     </div>
     <div class="card" onclick="location.hash='#/adhkar'">
@@ -948,9 +949,10 @@ function togglePlay(s){
 }
 
 /* ================= v2: last read, adhkar, prayer times ================= */
+const _MEM = {};
 const LS = {
-  get(k,d){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):d; }catch(e){ return d; } },
-  set(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+  get(k,d){ try{ const v=localStorage.getItem(k); if(v) return JSON.parse(v); }catch(e){} return (k in _MEM)?_MEM[k]:d; },
+  set(k,v){ _MEM[k]=v; try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
 };
 function saveLastRead(s,a){ LS.set('mal_last',{s,a,t:Date.now()}); }
 function resumeCard(){
@@ -1655,7 +1657,9 @@ async function unsubPush(){
   try{
     if(!pushSupported()) return;
     const reg=await navigator.serviceWorker.ready; const sub=await reg.pushManager.getSubscription();
-    if(sub){ try{ await fetch(PUSH_API+'/unsubscribe',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint:sub.endpoint})}); }catch(e){} await sub.unsubscribe(); }
+    if(sub){ try{ await fetch(PUSH_API+'/unsubscribe',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint:sub.endpoint})}); }catch(e){}
+      let wirdOn=false; try{ const w=LS.get('mal_wird_push',null); wirdOn=!!(w&&w.on); }catch(e){}
+      if(wirdOn && window.malWirdSync){ await window.malWirdSync(); } else { await sub.unsubscribe(); } }
   }catch(e){}
 }
 let pTimer=null, notifTimers=[];
@@ -1718,7 +1722,8 @@ async function toggleNotif(){
   } else unsubPush();
 }
 function setBefore(v){ const cfg=LS.get('mal_notif',{on:false,before:0}); cfg.before=+v; LS.set('mal_notif',cfg); scheduleNotifs(); syncPush(); }
-function setCity(i){ LS.set('mal_city',{i:+i}); scheduleNotifs(); syncPush(); vPrayer(); }
+let _cityT=null;
+function setCity(i){ LS.set('mal_city',{i:+i}); clearTimeout(_cityT); _cityT=setTimeout(()=>{ try{scheduleNotifs();syncPush();}catch(e){} vPrayer(); },450); }
 function useMyLocation(){
   if(!navigator.geolocation){ showToast('المتصفح لا يدعم تحديد الموقع'); return; }
   navigator.geolocation.getCurrentPosition(pos=>{
@@ -1784,7 +1789,7 @@ function stopQibla(){
   window.removeEventListener('deviceorientation',_qH,true);
   _qH=null; clearTimeout(_qT); _qT=null;
 }
-function qCity(i){ LS.set('mal_city',{i:+i}); try{scheduleNotifs();syncPush();}catch(e){} vQibla(); }
+function qCity(i){ LS.set('mal_city',{i:+i}); clearTimeout(_cityT); _cityT=setTimeout(()=>{ try{scheduleNotifs();syncPush();}catch(e){} vQibla(); },450); }
 function qLoc(){
   const st=document.getElementById('qstatus');
   if(!navigator.geolocation){ if(st) st.textContent='المتصفح لا يدعم تحديد الموقع، اختر مدينتك من القائمة'; return; }
@@ -1889,7 +1894,7 @@ route();
 </script>
 <button id="installBtn" hidden style="position:fixed;bottom:96px;left:16px;z-index:999;background:var(--gold);color:#07110f;border:none;border-radius:999px;padding:10px 20px;font-family:inherit;font-size:16px;font-weight:bold;box-shadow:0 4px 18px rgba(0,0,0,.5);cursor:pointer">تثبيت التطبيق</button>
 <script>
-if(false&&'serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(function(){ try{ syncPush(); }catch(e){} }).catch(function(){});}
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(function(){ try{ syncPush(); }catch(e){} }).catch(function(){});}
 (function(){
   var deferred=null, btn=document.getElementById('installBtn');
   window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();deferred=e;btn.hidden=false;});
@@ -1918,5 +1923,6 @@ window.addEventListener('appinstalled', function(){
 <script src="v3.js"></script>
 <script src="features.js"></script>
 <script src="goals.js"></script>
+<script src="reciters.js?v=1"></script>
 </body>
 </html>
