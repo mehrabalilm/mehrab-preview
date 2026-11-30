@@ -107,11 +107,11 @@
   window.glStart=function(i){var g=G()[i]; if(!g) return; var s=session(g,today()); if(s) location.hash='#/page/'+s.s;};
   window.glDone=function(i){
     var a=G(),g=a[i]; if(!g) return; var t=today(),s=session(g,t); if(!s||s.done) return;
-    g.done=g.done||{}; g.done[t]={n:s.n}; save(a); logDay();
+    g.done=g.done||{}; g.done[t]={n:s.n}; save(a); logDay(); wirdSync();
     celebrate(g,pos(g)>=total(g));
   };
-  window.glUndo=function(i){var a=G(),g=a[i]; if(!g||!g.done) return; delete g.done[today()]; save(a); glRender();};
-  window.glDel=function(i){var g=G()[i]; if(!g) return; if(!confirm('حذف هدف «'+g.name+'»؟')) return; var a=G(); a.splice(i,1); save(a); glRender();};
+  window.glUndo=function(i){var a=G(),g=a[i]; if(!g||!g.done) return; delete g.done[today()]; save(a); wirdSync(); glRender();};
+  window.glDel=function(i){var g=G()[i]; if(!g) return; if(!confirm('حذف هدف «'+g.name+'»؟')) return; var a=G(); a.splice(i,1); save(a); wirdSync(); glRender();};
   function celebrate(g,fin){
     var o=document.createElement('div'); o.className='gl-ov'; o.setAttribute('role','dialog'); o.id='glOv';
     var sp=''; for(var k=0;k<14;k++) sp+='<span class="gl-sp" style="left:'+(10+Math.random()*80)+'%;top:'+(45+Math.random()*20)+'%;animation-delay:'+(Math.random()*.6+.7)+'s"></span>';
@@ -123,6 +123,52 @@
     document.body.appendChild(o);
   }
   window.glCloseOv=function(){var o=$q('#glOv'); if(o) o.remove(); if((location.hash||'')==='#/goals') glRender();};
+
+  /* ---------- reminders while the app is closed (Web Push, same server as the prayer alerts) ---------- */
+  function pushOK(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && typeof PUSH_API!=='undefined'; }
+  function wcfg(){ var c=LS.get('mal_wird_push',null); return (c&&c.on)?c:{on:false}; }
+  function wirdItems(){
+    var t=today();
+    return G().filter(function(g){return g.time&&pos(g)<total(g);}).map(function(g){
+      return {id:'g'+g.id,time:g.time,dows:g.sched==='days'?g.dows:null,body:'حان وقت وردك: «'+g.name+'»',skipToday:!!(g.done&&g.done[t])};
+    });
+  }
+  async function wirdSync(welcome){
+    try{
+      if(!pushOK()||!wcfg().on||Notification.permission!=='granted') return false;
+      var reg=await navigator.serviceWorker.ready, sub=await reg.pushManager.getSubscription();
+      if(!sub){ var k=await (await fetch(PUSH_API+'/vapid')).json(); sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64(k.key)}); }
+      var r=await fetch(PUSH_API+'/wird',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({sub:sub.toJSON(),tz:(Intl.DateTimeFormat().resolvedOptions().timeZone||'Africa/Cairo'),items:wirdItems(),welcome:!!welcome})});
+      return r.ok;
+    }catch(e){ return false; }
+  }
+  window.malWirdSync=function(){return wirdSync(false);};
+  window.glPushOn=async function(){
+    if(!pushOK()){ window._glMsg='هذا المتصفح لا يدعم إشعارات التطبيق المغلق. على الآيفون أضف التطبيق للشاشة الرئيسية أولاً.'; glRender(); return; }
+    var p=Notification.permission==='granted'?'granted':await Notification.requestPermission();
+    if(p!=='granted'){ window._glMsg='لم يُسمح بالإشعارات. فعّلها من إعدادات المتصفح للموقع ثم حاول مرة أخرى.'; glRender(); return; }
+    LS.set('mal_wird_push',{on:true});
+    var ok=await wirdSync(true);
+    window._glMsg=ok?'':'تعذر الاتصال بخادم التذكير الآن، حاول مرة أخرى بعد قليل.';
+    if(!ok) LS.set('mal_wird_push',{on:false});
+    glRender();
+  };
+  window.glPushOff=async function(){
+    LS.set('mal_wird_push',{on:false}); window._glMsg='';
+    try{ var reg=await navigator.serviceWorker.ready, sub=await reg.pushManager.getSubscription(); if(sub){ await fetch(PUSH_API+'/wird/off',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint:sub.endpoint})}); var n=LS.get('mal_notif',null); if(!(n&&n.on)) await sub.unsubscribe(); } }catch(e){}
+    glRender();
+  };
+  function pushCard(){
+    var on=wcfg().on&&pushOK()&&Notification.permission==='granted', denied=pushOK()&&Notification.permission==='denied';
+    var h='<div class="gl-card"><div class="gl-h"><b>تذكير والتطبيق مغلق</b><span class="gl-tag">'+(on?'مفعّل ✓':'غير مفعّل')+'</span></div>';
+    h+='<div class="gl-dim" style="margin:6px 0">يصلك إشعار في موعد كل هدف حتى لو التطبيق مغلق، مثل إشعارات الصلاة. اضبط وقتاً لكل هدف.</div>';
+    if(window._glMsg) h+='<div class="gl-plan">'+esc(window._glMsg)+'</div>';
+    if(denied&&!on) h+='<div class="gl-plan">الإشعارات محجوبة لهذا الموقع. فعّلها من إعدادات المتصفح ثم عد هنا.</div>';
+    h+=on?'<button class="gl-btn alt" onclick="glPushOff()">إيقاف التذكير</button>':'<button class="gl-btn" style="width:100%" onclick="glPushOn()">فعّل التذكير والتطبيق مغلق</button>';
+    h+='<div class="gl-dim" style="margin-top:8px;font-size:13px">على أندرويد قد يتأخر الإشعار قليلاً لو وفّر البطارية مفعّل للمتصفح.</div></div>';
+    return h;
+  }
+  try{ navigator.serviceWorker.addEventListener('message',function(e){ if(e.data&&e.data.type==='wird-open') location.hash='#/goals'; }); }catch(e){}
 
   /* ---------- goals screen ---------- */
   var W=null; /* wizard state */
@@ -186,7 +232,7 @@
     wizRefresh(); var msg=planText(W); if(/^(اختر|اكتب|لا توجد)/.test(msg)){alert(msg.replace(/<br>.*/,'')); return;}
     var a=G(), name=W.name.trim()||(ACTN[W.action]+' من صفحة '+ar(W.from)+' إلى '+ar(W.to));
     a.push({id:Date.now(),name:name,action:W.action,from:W.from,to:W.to,mode:W.mode,portion:W.portion,days:W.days,sched:W.sched,dows:W.sched==='days'?W.dows.slice().sort():[],time:W.time,start:today(),done:{}});
-    save(a); W=null; glRender();
+    save(a); W=null; wirdSync(); glRender();
   };
   function glRender(){
     var a=G(),h='<span class="back-link" onclick="location.hash=\'#/\'">→ الرئيسية</span><div class="section-head"><h2 class="ruqaa">أهدافي</h2><p>حدّد نيتك والمدى والكمية، وتابع جلسة اليوم</p></div>';
@@ -196,7 +242,8 @@
     else{
       h+=a.length?a.map(goalCard).join(''):'<div class="gl-card gl-dim" style="text-align:center">لا توجد أهداف بعد. ابدأ بهدف جاهز أو أنشئ هدفك.</div>';
       h+='<div class="gl-row"><button class="gl-btn" onclick="glNew()">＋ ابدأ هدفاً جديداً</button></div>';
-      h+='<div class="gl-dim" style="text-align:center;margin:12px 0">التذكير يظهر داخل التطبيق عند فتحه. التذكير والتطبيق مغلق لم نفعّله بعد. بياناتك على جهازك فقط.</div>';
+      h+=pushCard();
+      h+='<div class="gl-dim" style="text-align:center;margin:12px 0">أهدافك محفوظة على جهازك فقط.</div>';
     }
     app.innerHTML=h; setNav('home'); window.scrollTo(0,0);
     if(W&&(W.picked||W.custom)) wizRefresh();
@@ -235,4 +282,33 @@
   };
   window.removeEventListener('hashchange',_r); window.addEventListener('hashchange',window.route);
   window.route();
+  /* re-send the reminder list when the app opens, so the server keeps the right goals and times */
+  setTimeout(function(){ try{ if(wcfg().on) wirdSync(); }catch(e){} },3000);
+
+  /* one-time "what's new" notice on first open after this update */
+  (function(){
+    var V='29nov-feat';
+    try{
+      if(localStorage.getItem('mal_new')===V) return;
+      var tries=0;
+      (function show(){
+        if(localStorage.getItem('mal_new')===V) return;
+        if(document.querySelector('.upd')&&tries++<40){ setTimeout(show,1500); return; }
+        var d=document.createElement('div'); d.className='upd'; d.id='glNew';
+        d.innerHTML='<div class="upd-c"><div class="upd-t">✨ جديد في محراب العلم</div><div class="upd-s">تم تحديث التطبيق تلقائياً، وإليك الجديد:</div><ul class="upd-l">'+
+          '<li>أهدافي: ورد يومي بنية ومدى وكمية وجدول، مع جلسة كل يوم وشاشة إتمام</li>'+
+          '<li>تذكير الورد يصلك حتى والتطبيق مغلق (فعّله من أهدافي)</li>'+
+          '<li>الحفظ والمراجعة: سلسلة أيام ومراجعة في موعدها</li>'+
+          '<li>علامات المصحف ونجمة على كل صفحة</li>'+
+          '<li>بطاقة مشاركة لآية أو فائدة تجويد</li>'+
+          '<li>قارئان جديدان: عبد الباسط وعلي البنا</li>'+
+          '<li>مصحف بصفحة بيضاء بملء الشاشة</li></ul>'+
+          '<button type="button">جرّب أهدافي</button><button type="button" style="background:transparent;color:inherit;border:1px solid rgba(201,162,39,.5)">لاحقاً</button></div>';
+        var bs=d.querySelectorAll('button');
+        bs[0].onclick=function(){localStorage.setItem('mal_new',V);d.remove();location.hash='#/goals';};
+        bs[1].onclick=function(){localStorage.setItem('mal_new',V);d.remove();};
+        document.body.appendChild(d);
+      })();
+    }catch(e){}
+  })();
 })();
