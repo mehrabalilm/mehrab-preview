@@ -6,12 +6,23 @@
   var st={q:'',f:'all',cur:null,mini:false,open:false,rep:false,shuf:false,speedI:0,sleep:0,sleepT:null,fav:[]};
   var SPEEDS=[1,1.25,1.5,2,0.75];
   try{ st.fav=JSON.parse(localStorage.getItem('mal_rfav')||'[]')||[]; }catch(e){ st.fav=[]; }
+  /* one-voice guard: starting any recitation pauses every other playing media element (reader, library, mini player). Short UI sounds (takbeer) are exempt. */
+  (function(){ var P=HTMLMediaElement.prototype, op=P.play, live=[];
+    P.play=function(){ var me=this, src=String(me.currentSrc||me.src||'');
+      if(src.indexOf('takbeer')<0){
+        live=live.filter(function(e){ return e!==me && !e.ended; });
+        live.forEach(function(e){ try{ if(!e.paused) e.pause(); }catch(_){} });
+        live.push(me);
+      }
+      return op.apply(me,arguments); };
+  })();
+  var PH={};
   var au=new Audio(); au.preload='auto';
   function saveFav(){ try{localStorage.setItem('mal_rfav',JSON.stringify(st.fav));}catch(e){} }
   function esc2(t){ return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   function load(){
     if(DATA) return Promise.resolve(DATA);
-    if(!LOADING) LOADING=fetch('reciters.json?v=1').then(function(r){return r.json();}).then(function(d){DATA=d;return d;});
+    if(!LOADING) LOADING=Promise.all([fetch('reciters.json?v=1').then(function(r){return r.json();}),fetch('photos.json?v=1').then(function(r){return r.json();}).catch(function(){return {};})]).then(function(a){PH=a[1]||{};DATA=a[0];return DATA;});
     return LOADING;
   }
   function byId(id){ for(var i=0;i<DATA.length;i++) if(DATA[i].i===id) return DATA[i]; return null; }
@@ -20,7 +31,7 @@
   function isFav(id){ return st.fav.indexOf(id)>-1; }
   function letter(n){ n=n.replace(/^(الشيخ|الدكتور|د\.)\s*/,'').trim(); return n.charAt(0)||'ق'; }
   function hue(id){ return id%3; }
-  function av(r,cls){ return '<div class="rav h'+hue(r.i)+' '+(cls||'')+'"><span class="rl">'+esc2(letter(r.n))+'</span></div>'; }
+  function av(r,cls){ if(PH[r.i]) return '<div class="rav ph '+(cls||'')+'" style="background-image:url(photos/'+r.i+'.jpg?v=1)" role="img" aria-label="'+esc2(r.n)+'"></div>'; return '<div class="rav h'+hue(r.i)+' '+(cls||'')+'"><span class="rl">'+esc2(letter(r.n))+'</span></div>'; }
   function surahOK(m,s){ return !m.k || m.k.indexOf(s)>-1; }
   function sName(s){ try{return QURAN[s-1].n;}catch(e){return 'سورة '+s;} }
   function pad(n){ return String(n).padStart(3,'0'); }
@@ -48,6 +59,7 @@
   /* avatar */
   '.rav{position:relative;flex:none;width:58px;height:58px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid var(--gold);box-shadow:0 0 0 4px rgba(201,162,39,.12)}',
   '.rav.h0{background:radial-gradient(circle at 35% 30%,#2a6a52,#10352a)}.rav.h1{background:radial-gradient(circle at 35% 30%,#2f6a62,#0f3430)}.rav.h2{background:radial-gradient(circle at 35% 30%,#4a6a3a,#1a3320)}',
+  '.rav.ph{background-size:cover;background-position:center top;background-color:#10352a}',
   '.rav::before,.rav::after{content:"";position:absolute;inset:-7px;border:1.5px solid rgba(201,162,39,.45);border-radius:6px;pointer-events:none}',
   '.rav::after{transform:rotate(45deg)}',
   '.rav .rl{font-family:"Aref Ruqaa","Amiri Quran",serif;color:var(--gold2);font-size:30px;line-height:1;margin-top:-4px}',
@@ -148,7 +160,7 @@
       app.innerHTML='<div class="section-head"><h2 class="ruqaa">القرّاء</h2><p>استمع لسور القرآن كاملة بأصوات مشاهير القرّاء</p></div>'+
       '<div class="rsearch">'+IC.search+'<input id="rq" type="search" placeholder="ابحث عن قارئ (ياسر الدوسري، الحصري...)" value="'+esc2(st.q)+'" autocomplete="off"></div>'+
       '<div class="rchips"><button class="rchip" data-f="all">الكل</button><button class="rchip" data-f="fav">المفضلة (<span id="rfavn"></span>)</button><button class="rchip" data-f="full">مصحف كامل</button><button class="rchip" data-f="hafs">حفص كامل</button></div>'+
-      '<div class="rcount" id="rcount"></div><div id="rlist"></div>';
+      '<div class="rcount" id="rcount"></div><div id="rlist"></div><p class="rcount" style="text-align:center;opacity:.8">الصوت من mp3quran.net. صور بعض القرّاء من ويكيميديا كومنز برخص حرة (مع نسب الفضل لأصحابها داخل المشغّل)، والباقي بحرف الخط.</p>';
       document.querySelectorAll('.rchip').forEach(function(b){ b.classList.toggle('on',b.dataset.f===st.f); });
       paintList(); window.scrollTo(0,0);
     }).catch(function(){ app.innerHTML='<div class="section-head"><h2 class="ruqaa">القرّاء</h2></div><div class="rempty">تعذّر تحميل قائمة القرّاء. تأكد من الاتصال وحاول مرة أخرى.</div>'; });
@@ -268,7 +280,7 @@
   function syncUI(reseed){
     if(!st.cur||!$('#rplay')) return;
     var r=byId(st.cur.rid), m=r.m[st.cur.mi];
-    if($('#rp-rn').textContent!==r.n){ $('#rp-rn').textContent=r.n; $('#rp-art').innerHTML=av(r,'big'); $('#rm-av').innerHTML=av(r,'sm'); $('#rm-rn').textContent=r.n; }
+    if($('#rp-rn').textContent!==r.n){ $('#rp-rn').textContent=r.n; $('#rp-art').innerHTML=av(r,'big'); $('#rm-av').innerHTML=av(r,'sm'); $('#rm-rn').textContent=r.n; var p=PH[r.i]; $('#rcredit').innerHTML=p?('الصوت من mp3quran.net · الصورة: '+esc2(p.by)+' · <a href="'+p.src+'" target="_blank" rel="noopener" style="color:inherit">'+esc2(p.lic)+'</a> · ويكيميديا كومنز'):'الصوت من mp3quran.net'; }
     var sn=sName(st.cur.s);
     if($('#rp-sn').textContent!==sn){ $('#rp-sn').textContent=sn; $('#rm-sn').textContent=sn; reseed=true; }
     $('#rp-sp').textContent=r.n+' · '+(r.m.length>1?m.t+' ▾':m.t);
