@@ -22,7 +22,7 @@
   function esc2(t){ return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   function load(){
     if(DATA) return Promise.resolve(DATA);
-    if(!LOADING) LOADING=Promise.all([fetch('reciters.json?v=1').then(function(r){return r.json();}),fetch('photos.json?v=1').then(function(r){return r.json();}).catch(function(){return {};})]).then(function(a){PH=a[1]||{};DATA=a[0];return DATA;});
+    if(!LOADING) LOADING=Promise.all([fetch('reciters.json?v=2').then(function(r){return r.json();}),fetch('photos.json?v=2').then(function(r){return r.json();}).catch(function(){return {};})]).then(function(a){PH=a[1]||{};DATA=a[0];return DATA;});
     return LOADING;
   }
   function byId(id){ for(var i=0;i<DATA.length;i++) if(DATA[i].i===id) return DATA[i]; return null; }
@@ -35,6 +35,19 @@
   function surahOK(m,s){ return !m.k || m.k.indexOf(s)>-1; }
   function sName(s){ try{return QURAN[s-1].n;}catch(e){return 'سورة '+s;} }
   function pad(n){ return String(n).padStart(3,'0'); }
+  /* Some mp3quran files carry a wrong header length (e.g. Minshawi 1387 Fatiha says 29:37, real audio is 50 s). Detect an impossible bitrate and recompute from file size. */
+  var DFIX={};
+  function realDur(){
+    var d=au.duration; if(!isFinite(d)||d<=0) return d;
+    var u=au.src; if(!u) return d;
+    var f=DFIX[u];
+    if(f===undefined){
+      DFIX[u]=null; 
+      try{ fetch(u,{method:'HEAD'}).then(function(r){ var L=+r.headers.get('content-length'); if(L>0){ var kbps=L*8/au.duration/1000; if(kbps<24){ DFIX[u]=Math.max(1,(L-30000)*8/192000); try{ syncUI(); }catch(e){} } } }).catch(function(){}); }catch(e){}
+      return d;
+    }
+    return f||d;
+  }
   function urlOf(){ var c=st.cur, r=byId(c.rid), m=r.m[c.mi]; return m.s+pad(c.s)+'.mp3'; }
   function fmt(t){ if(!isFinite(t)||t<0) t=0; t=Math.floor(t); var h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60; return AR_NUM((h?h+':'+String(m).padStart(2,'0'):String(m).padStart(2,'0'))+':'+String(s).padStart(2,'0')); }
 
@@ -102,7 +115,8 @@
   '#rsheet .it{display:flex;align-items:center;gap:12px;padding:12px 10px;border-radius:14px;cursor:pointer;border-bottom:1px solid rgba(255,255,255,.05)}',
   '#rsheet .it.on{background:rgba(201,162,39,.14)}#rsheet .it .no{width:34px;text-align:center;color:var(--gold2);font-family:system-ui,sans-serif;font-size:14px}#rsheet .it b{font-weight:600;font-size:18px}#rsheet .it small{display:block;color:var(--ink-dim);font-size:13px}',
   '.rentry{display:flex;align-items:center;gap:12px;background:linear-gradient(160deg,#1d4a3a,#12332a);border:1px solid var(--gold);border-radius:18px;padding:12px 14px;margin:6px 0 14px;cursor:pointer}',
-  '.rentry .tx{flex:1}.rentry b{display:block;font-size:19px;color:var(--gold2)}.rentry small{color:var(--ink-dim);font-size:13.5px}.rentry .chev{color:var(--gold2);font-size:26px}'
+  'body.rloading #rp-pp,body.rloading #rm-pp{animation:rpulse 1s ease-in-out infinite}@keyframes rpulse{50%{opacity:.45}}',
+  '.tiles .rentry{grid-column:1/-1;margin:0}.rentry .tx{flex:1}.rentry b{display:block;font-size:19px;color:var(--gold2)}.rentry small{color:var(--ink-dim);font-size:13.5px}.rentry .chev{color:var(--gold2);font-size:26px}'
   ].join('\n');
   document.head.appendChild(css);
 
@@ -127,13 +141,15 @@
     var full=DATA.filter(isFull).length, hafs=DATA.filter(isHafs).length;
     return {full:full,hafs:hafs};
   }
+  var TASH=/[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g;
+  function nz(t){ return String(t||'').replace(TASH,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/[\s\u200c\u200d\u200f\u200e]+/g,'').toLowerCase(); }
   function filtered(){
-    var q=st.q.trim();
+    var q=nz(st.q);
     return DATA.filter(function(r){
       if(st.f==='fav' && !isFav(r.i)) return false;
       if(st.f==='full' && !isFull(r)) return false;
       if(st.f==='hafs' && !isHafs(r)) return false;
-      if(q && r.n.indexOf(q)<0) return false;
+      if(q && nz(r.n).indexOf(q)<0) return false;
       return true;
     });
   }
@@ -197,7 +213,7 @@
     var w=$('#rp-wave'), h='';
     for(var i=0;i<56;i++) h+='<i></i>';
     w.innerHTML=h;
-    var seek=function(ev){ var r=w.getBoundingClientRect(), x=(ev.touches?ev.touches[0].clientX:ev.clientX); var f=(r.right-x)/r.width; f=Math.max(0,Math.min(1,f)); if(isFinite(au.duration)&&au.duration>0) au.currentTime=f*au.duration; };
+    var seek=function(ev){ var DUR=realDur(); var r=w.getBoundingClientRect(), x=(ev.touches?ev.touches[0].clientX:ev.clientX); var f=(r.right-x)/r.width; f=Math.max(0,Math.min(1,f)); if(isFinite(DUR)&&DUR>0) au.currentTime=f*DUR; };
     var down=false;
     w.addEventListener('pointerdown',function(e){ down=true; try{w.setPointerCapture(e.pointerId);}catch(_){} seek(e); });
     w.addEventListener('pointermove',function(e){ if(down) seek(e); });
@@ -211,7 +227,7 @@
     $('#rp-rep').onclick=function(){ st.rep=!st.rep; msg(st.rep?'تكرار السورة مفعّل':'التكرار متوقف'); syncUI(); };
     $('#rp-shuf').onclick=function(){ st.shuf=!st.shuf; msg(st.shuf?'التشغيل العشوائي مفعّل':'التشغيل العشوائي متوقف'); syncUI(); };
     $('#rp-b5').onclick=function(){ au.currentTime=Math.max(0,au.currentTime-5); };
-    $('#rp-f5').onclick=function(){ if(isFinite(au.duration)) au.currentTime=Math.min(au.duration,au.currentTime+5); else au.currentTime+=5; };
+    $('#rp-f5').onclick=function(){ if(isFinite(au.duration)) au.currentTime=Math.min(realDur(),au.currentTime+5); else au.currentTime+=5; };
     $('#rp-sp1').onclick=function(){ st.speedI=(st.speedI+1)%SPEEDS.length; au.playbackRate=SPEEDS[st.speedI]; syncUI(); };
     $('#rp-fav').onclick=function(){ var id=st.cur.rid,k=st.fav.indexOf(id); if(k>-1) st.fav.splice(k,1); else st.fav.push(id); saveFav(); syncUI(); };
     $('#rp-sleep').onclick=function(){ var o=[0,15,30,60]; st.sleep=o[(o.indexOf(st.sleep)+1)%o.length]; clearTimeout(st.sleepT); if(st.sleep){ st.sleepT=setTimeout(function(){ au.pause(); st.sleep=0; msg('توقفت التلاوة بحسب مؤقت النوم'); syncUI(); },st.sleep*60000); msg('سيتوقف التشغيل بعد '+AR_NUM(st.sleep)+' دقيقة'); } else msg('تم إلغاء مؤقت النوم'); syncUI(); };
@@ -269,6 +285,8 @@
   }
   au.addEventListener('ended',function(){ if(st.rep){ au.currentTime=0; au.play().catch(function(){}); } else step(1); });
   au.addEventListener('error',function(){ if(st.cur){ msg('تعذّر تشغيل هذه السورة الآن، جرّب سورة أخرى'); syncUI(); } });
+  ['loadstart','waiting'].forEach(function(ev){ au.addEventListener(ev,function(){ if(au.src&&!au.paused||ev==='loadstart'){ st.loading=true; document.body.classList.add('rloading'); try{ syncUI(); }catch(e){} } }); });
+  ['playing','canplay','error','pause','emptied'].forEach(function(ev){ au.addEventListener(ev,function(){ if(ev==='pause'&&au.readyState<3) return; st.loading=false; document.body.classList.remove('rloading'); }); });
   ['play','pause','timeupdate','loadedmetadata','durationchange','waiting','playing'].forEach(function(ev){ au.addEventListener(ev,function(){ syncUI(ev==='loadedmetadata'); }); });
   function openFull(){ ensureDOM(); $('#rplay').classList.add('open'); st.open=true; document.body.style.overflow='hidden'; syncUI(true); }
   function minimize(){ $('#rplay').classList.remove('open'); st.open=false; document.body.style.overflow=''; }
@@ -285,10 +303,10 @@
     if($('#rp-sn').textContent!==sn){ $('#rp-sn').textContent=sn; $('#rm-sn').textContent=sn; reseed=true; }
     $('#rp-sp').textContent=r.n+' · '+(r.m.length>1?m.t+' ▾':m.t);
     if(reseed) seedBars();
-    var d=au.duration, c=au.currentTime||0, f=(isFinite(d)&&d>0)?Math.min(1,c/d):0;
+    var d=realDur(), c=au.currentTime||0, f=(isFinite(d)&&d>0)?Math.min(1,c/d):0;
     var bars=document.querySelectorAll('#rp-wave i'), k=Math.round(f*bars.length);
     for(var i=0;i<bars.length;i++){ var on=i<k; if(bars[i].classList.contains('p')!==on) bars[i].classList.toggle('p',on); }
-    $('#rp-t1').textContent=fmt(c); $('#rp-t2').textContent=isFinite(d)?fmt(d):'٠٠:٠٠';
+    $('#rp-t1').textContent=fmt(c); $('#rp-t2').textContent=st.loading?'جارٍ التحميل…':(isFinite(d)?fmt(d):'٠٠:٠٠');
     $('#rm-pr').style.width=(f*100)+'%';
     var pl=!au.paused;
     $('#rp-pp').innerHTML=pl?IC.pause:IC.play; $('#rm-pp').innerHTML=pl?IC.pause:IC.play;
